@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const canvas = $('preview');
-const ctx = canvas.getContext('2d');
+const ctx = canvas.getContext('2d', { colorSpace: 'srgb' });
 const state = { photos: [], current: null, portrait: false, grid: false, working: false };
 const editDefaults = () => ({ zoom: 1, x: 0, y: 0, rotation: 0, flip: false });
 const pad = (n) => String(n).padStart(2, '0');
@@ -58,6 +58,115 @@ async function isHeif(file) {
   return signature.includes('ftyp') && /heic|heix|hevc|hevx|mif1|msf1/.test(signature);
 }
 
+async function decodeSource(file) {
+  try { return await createImageBitmap(file, { imageOrientation: 'from-image', colorSpaceConversion: 'default' }); }
+  catch (error) {
+    if (!(await isHeif(file))) throw error;
+    const convert = await loadDecoder();
+    // Decode to pixels directly: no intermediate JPEG, PNG encoding or resize.
+    return await convert({ blob: file, type: 'bitmap' });
+  }
+}
+
+function automaticWidth() {
+  const photo = state.current;
+  if (!photo) return 1980;
+  const rotated = photo.edit.rotation % 180 !== 0;
+  const rw = rotated ? photo.height : photo.width;
+  const rh = rotated ? photo.width : photo.height;
+  const unitW = state.portrait ? 62 : 99, unitH = state.portrait ? 99 : 62;
+  const available = Math.min(rw / unitW, rh / unitH) / photo.edit.zoom / compensationScale();
+  return Math.max(1, Math.min(40, Math.floor(available + 1e-9))) * 99;
+}
+
+function exportWidth() {
+  return $('export-size').value === 'auto' ? automaticWidth() : Number($('export-size').value);
+}
+
+function paintDate(context, width, height) {
+  const text = stampText();
+  if (!text) return;
+  const unit = Math.min(width, height) * .035 * Number($('stamp-size').value);
+  const size = Math.min(unit, width * .78 / Math.max(1, textWidth(text, 1)));
+  const padding = Math.ceil(size * .4 + 2);
+  const layer = document.createElement('canvas');
+  layer.width = Math.ceil((textWidth(text, size) + padding * 2) * 2);
+  layer.height = Math.ceil((size + padding * 2) * 2);
+  const lettering = layer.getContext('2d', { colorSpace: 'srgb' });
+  lettering.scale(2, 2);
+  drawLettering(lettering, text, padding, padding, size);
+  context.save();
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(layer, width * .953 - textWidth(text, size) - padding,
+    height * .938 - size - padding, layer.width / 2, layer.height / 2);
+  context.restore();
+}
+
+async function paintOriginal(context, width, height) {
+  const photo = state.current;
+  $('busy-text').textContent = '正在从原图生成照片…';
+  const source = await decodeSource(photo.original);
+  const rotated = photo.edit.rotation % 180 !== 0;
+  const rw = rotated ? source.height : source.width;
+  const rh = rotated ? source.width : source.height;
+  const oriented = document.createElement('canvas');
+  oriented.width = rw; oriented.height = rh;
+  let pixels;
+  try {
+    const native = oriented.getContext('2d', { colorSpace: 'srgb', willReadFrequently: true });
+    // Exact integer quarter-turn matrices avoid trigonometric rounding before
+    // the one required photo resample, including odd source dimensions.
+    const transforms = {
+      0: [1, 0, 0, 1, 0, 0],
+      90: [0, 1, -1, 0, source.height, 0],
+      180: [-1, 0, 0, -1, source.width, source.height],
+      270: [0, -1, 1, 0, 0, source.width],
+    };
+    let [a, b, c, d, e, f] = transforms[photo.edit.rotation];
+    if (photo.edit.flip) { a = -a; c = -c; e = rw - e; }
+    native.setTransform(a, b, c, d, e, f);
+    native.drawImage(source, 0, 0);
+    pixels = native.getImageData(0, 0, rw, rh);
+  } finally {
+    source.close();
+    // Release only temporary pixel storage; the original Blob remains intact.
+    oriented.width = 1; oriented.height = 1;
+  }
+  const scale = Math.max(width / rw, height / rh) * photo.edit.zoom;
+  const cw = width / scale, ch = height / scale;
+  const factor = compensationScale();
+  const request = {
+    width, height, sourceWidth: rw, sourceHeight: rh, pixels: pixels.data.buffer,
+    crop: { x: (rw - cw) / 2 - photo.edit.x * cw, y: (rh - ch) / 2 - photo.edit.y * ch, width: cw, height: ch },
+    destination: { x: width * (1 - factor) / 2, y: height * (1 - factor) / 2, width: width * factor, height: height * factor },
+  };
+  const result = await new Promise((resolve, reject) => {
+    const worker = new Worker('./resample-worker.js');
+    const timeout = setTimeout(() => finish(new Error('原图处理超时，请减小导出尺寸')), 120000);
+    function finish(error, value) {
+      clearTimeout(timeout); worker.terminate();
+      error ? reject(error) : resolve(value);
+    }
+    worker.onmessage = ({ data }) => data.error ? finish(new Error(data.error)) : finish(null, data);
+    worker.onerror = () => finish(new Error('无法完成高质量导出，请检查本地文件并尝试较小尺寸'));
+    worker.postMessage(request, [request.pixels]);
+  });
+  // This canvas contains the final-size photo. drawImage here only translates;
+  // photo pixels are never upsampled into a supersampling canvas.
+  const sampled = document.createElement('canvas');
+  sampled.width = width; sampled.height = height;
+  sampled.getContext('2d', { colorSpace: 'srgb' }).putImageData(new ImageData(new Uint8ClampedArray(result.pixels), width, height), 0, 0);
+  context.drawImage(sampled, 0, 0);
+  if ($('stamp-enabled').checked) {
+    context.save();
+    context.translate(width * (1 - factor) / 2, height * (1 - factor) / 2);
+    context.scale(factor, factor);
+    paintDate(context, width, height);
+    context.restore();
+  }
+}
+
 async function openFiles(files) {
   if (state.working || !files.length) return;
   busy(true);
@@ -71,38 +180,28 @@ async function openFiles(files) {
       if (state.photos.length >= 30) { errors.push('最多同时添加 30 张照片'); break; }
       $('busy-text').textContent = files.length > 1 ? `正在载入照片 ${i + 1} / ${files.length}…` : '正在载入照片…';
       try {
-        let image;
-        try { image = await decodeImage(file); }
-        catch (originalError) {
-          if (!(await isHeif(file))) throw originalError;
-          $('busy-text').textContent = '正在本地转换 HEIC，稍等片刻…';
-          const convert = await loadDecoder();
-          const blob = await convert({ blob: file, type: 'image/jpeg', quality: 1 });
-          image = await decodeImage(blob);
-        }
-        if (image.naturalWidth * image.naturalHeight > 100_000_000) throw new Error('照片像素过大，请缩小到 1 亿像素以内');
-        // Keep an edit-sized image. It covers the maximum 3960px export without
-        // retaining huge phone panoramas in the browser's decoded-image cache.
-        const maxSide = 6000;
-        const sourceWidth = image.naturalWidth, sourceHeight = image.naturalHeight;
-        const ratio = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
-        const source = document.createElement('canvas');
-        source.width = Math.round(sourceWidth * ratio);
-        source.height = Math.round(sourceHeight * ratio);
-        const sourceContext = source.getContext('2d');
-        sourceContext.imageSmoothingQuality = 'high';
-        sourceContext.drawImage(image, 0, 0, source.width, source.height);
+        const image = await decodeSource(file);
+        const sourceWidth = image.width, sourceHeight = image.height;
+        if (sourceWidth * sourceHeight > 100_000_000) { image.close(); throw new Error('照片像素过大，请缩小到 1 亿像素以内'); }
+        const ratio = Math.min(1, 1600 / Math.max(sourceWidth, sourceHeight));
+        const preview = document.createElement('canvas');
+        preview.width = Math.round(sourceWidth * ratio);
+        preview.height = Math.round(sourceHeight * ratio);
+        const previewContext = preview.getContext('2d', { colorSpace: 'srgb' });
+        previewContext.imageSmoothingQuality = 'high';
+        previewContext.drawImage(image, 0, 0, preview.width, preview.height);
+        image.close();
         const thumb = document.createElement('canvas');
         thumb.width = 112; thumb.height = 84;
-        const thumbContext = thumb.getContext('2d');
-        const thumbScale = Math.max(112 / source.width, 84 / source.height);
-        thumbContext.drawImage(source, (112 - source.width * thumbScale) / 2, (84 - source.height * thumbScale) / 2, source.width * thumbScale, source.height * thumbScale);
-        const photo = { id: crypto.randomUUID(), name: file.name, image: source, width: source.width, height: source.height, sourceWidth, sourceHeight, thumbnail: thumb.toDataURL('image/jpeg', .75), edit: editDefaults(), demo: false };
+        const thumbContext = thumb.getContext('2d', { colorSpace: 'srgb' });
+        const thumbScale = Math.max(112 / preview.width, 84 / preview.height);
+        thumbContext.drawImage(preview, (112 - preview.width * thumbScale) / 2, (84 - preview.height * thumbScale) / 2, preview.width * thumbScale, preview.height * thumbScale);
+        const photo = { id: crypto.randomUUID(), name: file.name, original: file, image: preview, width: sourceWidth, height: sourceHeight, sourceWidth, sourceHeight, thumbnail: thumb.toDataURL('image/jpeg', .75), edit: editDefaults(), demo: false };
         state.photos.push(photo);
         state.current = photo;
         added++;
       } catch (error) {
-        console.warn('Photo decoding failed:', error.message);
+        console.warn('Photo decoding failed:', error?.message || String(error));
         errors.push(`${file.name}：无法读取，文件可能损坏或编码不受支持`);
       }
       await new Promise(requestAnimationFrame);
@@ -237,11 +336,9 @@ function updateCompensationControls() {
 }
 
 function updateExportNote() {
-  const framed = $('export-frame').checked;
-  const compensated = $('bleed-enabled').checked;
-  $('export-note').textContent = framed
-    ? (compensated ? '含补偿与分享白边；打印时请关闭分享白边' : '包含相纸白边，适合收藏与分享')
-    : (compensated ? `含出血补偿 · 照片尺寸 ${Number($('bleed-scale').value).toFixed(1)}%` : '仅导出成像区，不含预览白边');
+  $('export-note').textContent = $('bleed-enabled').checked
+    ? `含出血补偿 · 照片尺寸 ${Number($('bleed-scale').value).toFixed(1)}%`
+    : '从原图导出 · 不含预览相纸边框';
 }
 
 function paintPhoto(context, width, height, withStamp = true) {
@@ -272,15 +369,10 @@ function paintComposition(context, width, height, withStamp = true) {
     context.rotate(edit.rotation * Math.PI / 180);
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
-    context.drawImage(photo.image, -photo.width/2, -photo.height/2);
+    context.drawImage(photo.image, -photo.width/2, -photo.height/2, photo.width, photo.height);
     context.restore();
   }
-  if (withStamp && $('stamp-enabled').checked) {
-    const text = stampText();
-    const heightUnit = Math.min(width, height) * .035 * Number($('stamp-size').value);
-    const fitted = Math.min(heightUnit, width * .78 / Math.max(1, textWidth(text, 1)));
-    drawLettering(context, text, width * .953 - textWidth(text, fitted), height * .938 - fitted, fitted);
-  }
+  if (withStamp && $('stamp-enabled').checked) paintDate(context, width, height);
   context.restore();
 }
 
@@ -299,9 +391,11 @@ function render() {
   if (state.current) {
     const photo = state.current;
     $('file-info').textContent = `${photo.demo ? '示例照片' : photo.name} · ${photo.sourceWidth} × ${photo.sourceHeight} px`;
-    const [ow, oh] = dimensions(Number($('export-size').value));
+    const [ow, oh] = dimensions(exportWidth());
     const { scale } = imageGeometry(ow, oh);
-    $('resolution-note').textContent = scale * compensationScale() > 1.02 ? '当前构图会放大原图像素' : '画面已就绪';
+    $('resolution-note').textContent = scale * compensationScale() > 1.001 ? '所选尺寸会放大原图像素' : '从原图导出';
+    const [aw, ah] = dimensions(automaticWidth());
+    $('export-size').options[0].textContent = `原图适配 · ${aw} × ${ah}`;
   }
 }
 
@@ -332,6 +426,7 @@ function setOrientation(portrait) {
   $('ratio-label').textContent = portrait ? 'WIDE / 62:99' : 'WIDE / 99:62';
   $('ratio-note').textContent = portrait ? '62 : 99 · 竖向构图，打印时旋转照片' : '99 : 62 · 适配 WIDE 相纸成像区';
   for (const option of $('export-size').options) {
+    if (option.value === 'auto') continue;
     const width = Number(option.value), height = width * 62 / 99;
     option.textContent = portrait ? `${height} × ${width} px` : `${width} × ${height} px`;
   }
@@ -350,20 +445,11 @@ async function downloadPhoto() {
   busy(true, '正在生成照片…');
   try {
     await new Promise(requestAnimationFrame);
-    const [width, height] = dimensions(Number($('export-size').value));
-    const framed = $('export-frame').checked;
+    const [width, height] = dimensions(exportWidth());
     const output = document.createElement('canvas');
-    const margin = Math.round(Math.min(width, height) * 4.5 / 62);
-    const lower = Math.round(Math.min(width, height) * 19.5 / 62);
-    output.width = width + (framed ? margin * 2 : 0);
-    output.height = height + (framed ? margin + lower : 0);
-    const out = output.getContext('2d');
-    out.fillStyle = '#fafaf5'; out.fillRect(0, 0, output.width, output.height);
-    out.save();
-    if (framed) out.translate(margin, margin);
-    out.beginPath(); out.rect(0, 0, width, height); out.clip();
-    paintPhoto(out, width, height);
-    out.restore();
+    output.width = width; output.height = height;
+    const out = output.getContext('2d', { colorSpace: 'srgb' });
+    await paintOriginal(out, width, height);
     const format = $('export-format').value;
     const blob = await new Promise((resolve) => output.toBlob(resolve, format, .98));
     if (!blob) throw new Error('无法生成图片，请尝试更小的输出尺寸');
@@ -371,7 +457,7 @@ async function downloadPhoto() {
     const url = URL.createObjectURL(blob);
     const base = state.current.name.replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100);
     const bleedSuffix = $('bleed-enabled').checked ? `_bleed-${$('bleed-scale').value.replace('.', 'p')}` : '';
-    link.href = url; link.download = `${base}_WIDE${bleedSuffix}${framed ? '_frame' : ''}_${output.width}x${output.height}.${format === 'image/png' ? 'png' : 'jpg'}`;
+    link.href = url; link.download = `${base}_WIDE${bleedSuffix}_${output.width}x${output.height}.${format === 'image/png' ? 'png' : 'jpg'}`;
     document.body.append(link); link.click();
     // Keep the download URL alive long enough for Safari to start saving.
     setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 60000);
@@ -401,7 +487,10 @@ for (const id of ['stamp-date', 'stamp-time', 'stamp-format', 'stamp-size']) $(i
 });
 $('show-time').addEventListener('change', () => { $('stamp-time').hidden = !$('show-time').checked; render(); });
 $('export-size').addEventListener('change', render);
-$('export-frame').addEventListener('change', updateExportNote);
+$('film-style').addEventListener('change', () => {
+  $('film').dataset.style = $('film-style').value;
+  $('film-preview-name').textContent = $('film-style').selectedOptions[0].textContent;
+});
 $('bleed-enabled').addEventListener('change', updateCompensationControls);
 $('bleed-scale').addEventListener('input', updateCompensationControls);
 $('bleed-preset').addEventListener('click', () => { $('bleed-scale').value = '88.5'; updateCompensationControls(); });
@@ -453,8 +542,9 @@ async function init() {
   try {
     const response = await fetch('./assets/demo.jpg');
     if (!response.ok) throw new Error('示例照片无法载入');
-    const image = await decodeImage(await response.blob());
-    const photo = {id:'demo',name:'山湖之间',image,width:image.naturalWidth,height:image.naturalHeight,sourceWidth:image.naturalWidth,sourceHeight:image.naturalHeight,thumbnail:'./assets/demo.jpg',edit:editDefaults(),demo:true};
+    const original = await response.blob();
+    const image = await decodeImage(original);
+    const photo = {id:'demo',name:'山湖之间',original,image,width:image.naturalWidth,height:image.naturalHeight,sourceWidth:image.naturalWidth,sourceHeight:image.naturalHeight,thumbnail:'./assets/demo.jpg',edit:editDefaults(),demo:true};
     state.photos.unshift(photo);
     if (!state.current) state.current = photo;
     refreshList(); syncEditControls(); render();

@@ -25,5 +25,8 @@
 
 - WIDE Evo 设备规格：https://www.instax.com/wide_evo/en/spec/
 - Date Stamp 示例：https://www.instax.com/wide_evo/assets/images/filmstyle_modal_img_03.png
+- 相纸目录：https://www.instax.com/film/
 
 这些官方页面仅用于核对尺寸和视觉参考。官方样例图片、品牌标识及官方字模未打包进应用；本工具中的水印由独立 Canvas 路径绘制。
+
+相纸外观使用本地 CSS 重绘，白边、黑边、金属拉丝参考 WIDE 款式；彩虹是创意适配，官方 Rainbow 目录属于 mini / SQUARE。相纸预览不是官方印刷色彩或纹理文件，不写入导出照片。原图重采样器为本项目实现，没有新增第三方运行依赖。

@@ -10,6 +10,6 @@
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs",
-    "check": "node --check dist/app.js && node --check server.mjs"
+    "check": "node --check dist/app.js && node --check dist/resample-worker.js && node --check server.mjs && node --test tests/resample.test.mjs"
   }
 }
