@@ -222,7 +222,43 @@ function drawLettering(context, text, x, y, height, glow = true) {
   context.restore();
 }
 
+function compensationScale() {
+  return $('bleed-enabled').checked ? Number($('bleed-scale').value) / 100 : 1;
+}
+
+function updateCompensationControls() {
+  const enabled = $('bleed-enabled').checked;
+  const percent = Number($('bleed-scale').value);
+  $('bleed-options').disabled = !enabled;
+  $('bleed-scale-value').value = `${percent.toFixed(1)}%`;
+  $('bleed-margin-note').textContent = `四周每边留白约 ${((100 - percent) / 2).toFixed(2)}%`;
+  updateExportNote();
+  render();
+}
+
+function updateExportNote() {
+  const framed = $('export-frame').checked;
+  const compensated = $('bleed-enabled').checked;
+  $('export-note').textContent = framed
+    ? (compensated ? '含补偿与分享白边；打印时请关闭分享白边' : '包含相纸白边，适合收藏与分享')
+    : (compensated ? `含出血补偿 · 照片尺寸 ${Number($('bleed-scale').value).toFixed(1)}%` : '仅导出成像区，不含预览白边');
+}
+
 function paintPhoto(context, width, height, withStamp = true) {
+  // Scale the complete composition, including its date, into the unchanged
+  // WIDE canvas. Clip after scaling so zoomed photos cannot cover the padding.
+  const factor = compensationScale();
+  context.save();
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, width, height);
+  context.translate(width * (1 - factor) / 2, height * (1 - factor) / 2);
+  context.scale(factor, factor);
+  context.beginPath(); context.rect(0, 0, width, height); context.clip();
+  paintComposition(context, width, height, withStamp);
+  context.restore();
+}
+
+function paintComposition(context, width, height, withStamp = true) {
   context.save();
   context.fillStyle = '#fff'; context.fillRect(0, 0, width, height);
   const photo = state.current;
@@ -253,6 +289,8 @@ function render() {
   const [w, h] = dimensions(1188);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   paintPhoto(ctx, w, h);
+  const inset = `${(1 - compensationScale()) * 50}%`;
+  $('grid-overlay').style.inset = inset;
   const sample = $('stamp-sample');
   const sc = sample.getContext('2d'); sc.clearRect(0, 0, sample.width, sample.height);
   const text = stampText();
@@ -263,7 +301,7 @@ function render() {
     $('file-info').textContent = `${photo.demo ? '示例照片' : photo.name} · ${photo.sourceWidth} × ${photo.sourceHeight} px`;
     const [ow, oh] = dimensions(Number($('export-size').value));
     const { scale } = imageGeometry(ow, oh);
-    $('resolution-note').textContent = scale > 1.02 ? '当前构图会放大原图像素' : '画面已就绪';
+    $('resolution-note').textContent = scale * compensationScale() > 1.02 ? '当前构图会放大原图像素' : '画面已就绪';
   }
 }
 
@@ -332,7 +370,8 @@ async function downloadPhoto() {
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
     const base = state.current.name.replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100);
-    link.href = url; link.download = `${base}_WIDE${framed ? '_frame' : ''}_${output.width}x${output.height}.${format === 'image/png' ? 'png' : 'jpg'}`;
+    const bleedSuffix = $('bleed-enabled').checked ? `_bleed-${$('bleed-scale').value.replace('.', 'p')}` : '';
+    link.href = url; link.download = `${base}_WIDE${bleedSuffix}${framed ? '_frame' : ''}_${output.width}x${output.height}.${format === 'image/png' ? 'png' : 'jpg'}`;
     document.body.append(link); link.click();
     // Keep the download URL alive long enough for Safari to start saving.
     setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 60000);
@@ -362,7 +401,10 @@ for (const id of ['stamp-date', 'stamp-time', 'stamp-format', 'stamp-size']) $(i
 });
 $('show-time').addEventListener('change', () => { $('stamp-time').hidden = !$('show-time').checked; render(); });
 $('export-size').addEventListener('change', render);
-$('export-frame').addEventListener('change', () => { $('export-note').textContent = $('export-frame').checked ? '包含相纸白边，适合收藏与分享' : '仅导出成像区，不含预览白边'; });
+$('export-frame').addEventListener('change', updateExportNote);
+$('bleed-enabled').addEventListener('change', updateCompensationControls);
+$('bleed-scale').addEventListener('input', updateCompensationControls);
+$('bleed-preset').addEventListener('click', () => { $('bleed-scale').value = '88.5'; updateCompensationControls(); });
 $('download-button').addEventListener('click', downloadPhoto);
 $('help-button').addEventListener('click', () => $('help-dialog').showModal());
 $('close-help').addEventListener('click', () => $('help-dialog').close());
@@ -381,16 +423,17 @@ canvas.addEventListener('pointermove', (event) => {
   if (!pointers.has(event.pointerId) || !state.current || !gesture) return;
   pointers.set(event.pointerId, {x:event.clientX,y:event.clientY});
   const rect = canvas.getBoundingClientRect();
+  const factor = compensationScale();
   const points = [...pointers.values()];
   if (points.length >= 2 && gesture.distance) {
     const distance = Math.hypot(points[1].x-points[0].x,points[1].y-points[0].y);
     state.current.edit.zoom = Math.max(1,Math.min(4,gesture.zoom*distance/Math.max(gesture.distance,1)));
-    state.current.edit.x = gesture.panX + ((points[0].x+points[1].x)/2-gesture.x)/rect.width;
-    state.current.edit.y = gesture.panY + ((points[0].y+points[1].y)/2-gesture.y)/rect.height;
+    state.current.edit.x = gesture.panX + ((points[0].x+points[1].x)/2-gesture.x)/(rect.width*factor);
+    state.current.edit.y = gesture.panY + ((points[0].y+points[1].y)/2-gesture.y)/(rect.height*factor);
     syncEditControls();
   } else if (points.length === 1) {
-    state.current.edit.x = gesture.panX+(event.clientX-gesture.x)/rect.width;
-    state.current.edit.y = gesture.panY+(event.clientY-gesture.y)/rect.height;
+    state.current.edit.x = gesture.panX+(event.clientX-gesture.x)/(rect.width*factor);
+    state.current.edit.y = gesture.panY+(event.clientY-gesture.y)/(rect.height*factor);
   }
   render();
 });
