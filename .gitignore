@@ -1,0 +1,9 @@
+node_modules/
+.openai/
+.sites-runtime/
+.sites-checkout/
+qa-artifacts/
+reference-date.png
+*.tar.gz
+.DS_Store
+Thumbs.db

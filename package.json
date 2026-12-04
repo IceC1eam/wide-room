@@ -1,0 +1,15 @@
+{
+  "name": "wide-room",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure frontend instax WIDE crop and date stamp tool",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "check": "node --check dist/app.js && node --check server.mjs"
+  }
+}

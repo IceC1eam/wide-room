@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#234e40">
+  <meta name="description" content="浏览器本地处理照片，裁切为 instax WIDE 比例，添加可自定义的复古日期水印。">
+  <title>WIDE ROOM · 拍立得照片工坊</title>
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/></symbol>
+    <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M4 9a8 8 0 1 1 0 6M4 3v6h6"/></symbol>
+    <symbol id="i-flip" viewBox="0 0 24 24"><path d="M12 2v20M3 18l5-12v12H3Zm18 0L16 6v12h5Z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18m6-18v18M3 9h18M3 15h18"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 8.5a2.5 2.5 0 1 1 4 2c-1 .5-1.5 1-1.5 2.5m0 3v.1"/></symbol>
+  </svg>
+  <header class="site-header">
+    <a class="brand" href="./" aria-label="WIDE ROOM 首页"><span class="brand-icon"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="21" rx="2"/><path d="M7 9h18v13H7Z"/><circle cx="16" cy="15.5" r="4"/></svg></span><span>WIDE ROOM<small>拍立得照片工坊</small></span></a>
+    <div class="header-note">A LITTLE FRAME. A BIG MEMORY.</div>
+    <button class="text-button" id="help-button"><svg class="icon"><use href="#i-help"/></svg>使用指南</button>
+  </header>
+  <main>
+    <section class="intro">
+      <div><div class="eyebrow">YOUR EVERYDAY, IN WIDE.</div><h1>让回忆，<span>刚好入框。</span></h1><p>裁切一张喜欢的照片，留住那一天的时间。</p></div>
+      <div class="intro-tag"><span class="mini-film"><i></i></span><span>为 instax WIDE 而作<small>99 × 62 mm 成像比例</small></span></div>
+    </section>
+    <section class="editor" aria-label="照片编辑器">
+      <aside class="library">
+        <div class="section-heading"><h2>我的照片</h2><span id="photo-count">01</span></div>
+        <label class="upload-zone" id="upload-zone" tabindex="0" role="button" for="file-input"><svg class="icon"><use href="#i-upload"/></svg><strong>添加照片</strong><span>点击选择或拖放到这里</span><small>JPG · PNG · HEIC · 更多</small></label>
+        <input id="file-input" type="file" accept="image/jpeg,image/png,image/heic,image/heif,image/webp,image/avif,image/gif,image/bmp,.heic,.heif" multiple hidden>
+        <p class="library-caption">已选照片 <span>可添加多张</span></p>
+        <div class="photo-list" id="photo-list" aria-label="照片列表"></div>
+        <div class="library-bottom"><svg class="icon"><use href="#i-lock"/></svg><p>照片只留在你的浏览器<small>本地处理，无需上传服务器</small></p></div>
+      </aside>
+      <section class="workspace">
+        <div class="workspace-head"><span><svg class="icon"><use href="#i-photo"/></svg>照片工作台</span><span class="live-label">实时预览</span></div>
+        <div class="stage" id="stage">
+          <div class="stage-label"><span>INSTANT MEMORIES</span><span id="ratio-label">WIDE / 99:62</span></div>
+          <div class="film" id="film"><div class="canvas-wrap" id="canvas-wrap"><canvas id="preview" width="1188" height="744" tabindex="0" aria-label="照片裁切预览。拖动照片调整构图，滚轮缩放，方向键微调位置。"></canvas><div class="grid-overlay" id="grid-overlay" hidden></div></div><div class="film-bottom"><span>instax <b>WIDE</b></span><span id="film-date">a moment to keep.</span></div></div>
+          <div class="stage-hint"><span class="drag-mark">✥</span>拖动照片调整构图 · 滚轮或双指缩放</div>
+          <div class="canvas-tools" aria-label="构图工具">
+            <button id="rotate-button" class="icon-button" title="顺时针旋转 90°" aria-label="顺时针旋转 90 度"><svg class="icon"><use href="#i-rotate"/></svg></button>
+            <button id="flip-button" class="icon-button" title="水平翻转" aria-label="水平翻转" aria-pressed="false"><svg class="icon"><use href="#i-flip"/></svg></button>
+            <span class="tool-divider"></span>
+            <button id="grid-button" class="icon-button" title="三分线" aria-label="显示三分线" aria-pressed="false"><svg class="icon"><use href="#i-grid"/></svg></button>
+            <button id="reset-button" class="icon-button" title="重置当前照片构图" aria-label="重置当前照片构图"><svg class="icon"><use href="#i-reset"/></svg></button>
+          </div>
+        </div>
+        <div class="zoom-bar"><span>缩放</span><button id="zoom-out" aria-label="缩小">−</button><input id="zoom" type="range" min="1" max="4" step="0.01" value="1" aria-label="缩放比例"><button id="zoom-in" aria-label="放大">+</button><output id="zoom-value" for="zoom">100%</output><span class="zoom-tip">固定比例 · 自由构图</span></div>
+        <div class="file-info"><span id="file-info">正在载入示例照片…</span><span id="resolution-note"></span></div>
+      </section>
+      <aside class="settings">
+        <section class="setting-section"><div class="section-heading"><h2>画面比例</h2><span class="setting-tag">WIDE</span></div><div class="segmented orientation-control"><button class="selected" id="landscape" aria-pressed="true"><i class="ratio-icon landscape"></i>横向</button><button id="portrait" aria-pressed="false"><i class="ratio-icon portrait"></i>竖向</button></div><p class="setting-note" id="ratio-note">99 : 62 · 适配 WIDE 相纸成像区</p></section>
+        <section class="setting-section stamp-section"><div class="section-heading"><h2><svg class="icon"><use href="#i-clock"/></svg>日期水印</h2><label class="switch"><input type="checkbox" id="stamp-enabled" checked aria-label="添加日期水印"><span></span></label></div><p class="setting-note">复古橙色数码字，定格在右下角。</p><fieldset id="stamp-options"><label class="field-label" for="stamp-date">照片里的那一天</label><input id="stamp-date" type="date" required min="1900-01-01" max="2099-12-31"><div class="field-row"><label class="field-label" for="stamp-format">日期格式</label><select id="stamp-format"><option value="DMY">DD / MM / YYYY</option><option value="YMD">YYYY . MM . DD</option><option value="YMD2">YY . MM . DD</option><option value="MDY">MM / DD / YYYY</option></select></div><label class="check-label"><input id="show-time" type="checkbox">同时显示时分</label><input id="stamp-time" type="time" value="16:30" aria-label="水印时间" hidden required><div class="stamp-sample"><canvas id="stamp-sample" width="540" height="90" aria-label="日期水印效果示例"></canvas></div><div class="field-row size-row"><label class="field-label" for="stamp-size">水印大小</label><output id="stamp-size-value">标准</output></div><input id="stamp-size" type="range" min="0.7" max="1.5" step="0.05" value="1" aria-label="水印大小"><p class="stamp-reference">参考 WIDE Evo Date Stamp 风格</p></fieldset></section>
+        <section class="setting-section export-section"><div class="section-heading"><h2>导出照片</h2></div><div class="export-fields"><label><span class="field-label">文件格式</span><select id="export-format"><option value="image/jpeg">JPG · 适合打印</option><option value="image/png">PNG · 无损保存</option></select></label><label><span class="field-label">输出尺寸</span><select id="export-size"><option value="1980">1980 × 1240 px</option><option value="2970">2970 × 1860 px</option><option value="3960">3960 × 2480 px</option></select></label></div><label class="check-label frame-check"><input id="export-frame" type="checkbox">添加相纸白边 <span>分享用</span></label><button class="primary-button" id="download-button" disabled><svg class="icon"><use href="#i-download"/></svg>保存照片</button><p class="export-note" id="export-note">仅导出成像区，不含预览白边</p></section>
+      </aside>
+    </section>
+    <footer><span>给日常一个值得收藏的形状。</span><span>独立照片工具 · 非富士官方产品</span></footer>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <div class="busy-overlay" id="busy" hidden role="status" aria-live="polite"><span class="spinner"></span><strong id="busy-text">正在处理照片…</strong><span>所有处理均在本地完成</span></div>
+  <dialog id="help-dialog"><button class="dialog-close" id="close-help" aria-label="关闭使用指南">×</button><div class="eyebrow">A MOMENT TO KEEP.</div><h2>从照片，到一张 WIDE。</h2><ol><li><strong>添加喜欢的照片</strong><p>支持 JPG、PNG、HEIC / HEIF，以及浏览器支持的 WebP、AVIF、GIF、BMP。动态图片仅处理静态画面。单张上限 60 MB。</p></li><li><strong>调整画面</strong><p>拖动、滚轮或双指缩放；也可使用滑块、旋转和镜像按钮。聚焦预览后，方向键可微调位置，按住 Shift 加快。</p></li><li><strong>留下日期，保存照片</strong><p>选择日期与格式，按需添加时分。默认仅导出 99 : 62 成像区；白边可另选用于分享。</p></li></ol><div class="help-note">保存到手机相册后，在 instax WIDE Evo 官方 App 中选择照片打印。本工具不直接连接打印机。日期字形为参考效果，实际打印色彩和边缘裁切以设备为准。</div><p class="help-links"><a href="https://www.instax.com/wide_evo/en/spec/" target="_blank" rel="noopener noreferrer">官方设备规格</a><a href="https://images.unsplash.com/photo-1470770841072-f978cf4d019e" target="_blank" rel="noopener noreferrer">示例照片 · Unsplash</a></p></dialog>
+</body>
+</html>
